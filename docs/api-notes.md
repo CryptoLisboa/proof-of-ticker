@@ -7,7 +7,7 @@ Source: reading the docs pages linked below. Nothing was called live, so no live
 ## Key findings
 
 - No underlying stock price in CoinGecko. No endpoint found. A third-party price source is needed.
-- No free "Analyst" tier. Analyst is $129/mo. Plan on a paid upgrade if Analyst-only limits are needed.
+- Analyst is a paid plan ($129/mo, 500 calls/min), but hackathon entrants can request a free Analyst key through the hackathon key form (closes 2026-12-12 23:59 UTC). Build on Demo until it arrives.
 - Demo rate limit is documented two ways (100/min and 30/min). UNCONFIRMED. Plan for 30/min.
 - Jupiter keyless on the quote route is UNCONFIRMED. The reference says a key is required, but a keyless tier exists.
 

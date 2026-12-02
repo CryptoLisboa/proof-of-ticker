@@ -116,3 +116,12 @@ Quote budget: 3 quotes (the $100, $1k and $10k buys) per token times several tok
 - This resolves the "solana key UNCONFIRMED" item above: the key name is `solana`.
 - `/coins/markets?category=xstocks-ecosystem` → 200 keyless.
 - Keyless calls share a per-IP limit; production uses the Demo/Analyst key server-side.
+
+## Live check 2 (2026-12-02 ~13:40-14:10Z, keyless, from the app build)
+
+- CoinGecko `/onchain/networks/solana/tokens/multi/...` and `/onchain/simple/...` → 401 keyless ("Requests without API key are not allowed"). Keyless mode falls back to `/coins/markets?ids=...` (price and volume across all chains, no liquidity).
+- Keyless CoinGecko hits 429 after a handful of calls a minute from one IP. The app retries 429 twice (2 s, 6 s), resolves tickers from the cached `/rwas/markets?asset_type=stock&per_page=250` list, and serves the last good value on failure.
+- Jupiter `GET /swap/v2/order` works keyless for all three NVDA mints at $100, $1k and $10k. Ondo fills route through `JupiterZ` (RFQ); xStocks and Backpack route through AMMs. Response carries `priceImpactPct`.
+- All three NVDA mints are Token-2022 with `scaledUiAmountConfig`. Jupiter `outAmount` is raw; tokens = raw / 10^decimals x effective multiplier (`newMultiplier` once `newMultiplierEffectiveTimestamp` passes). Decimals: NVDAx 8, NVDAon 9, Backpack NVDA 6. With the multiplier the effective prices land within ~0.2% of the CoinGecko price.
+- Issuer sources: `https://api.xstocks.fi/api/v1/token` (one page, ~2.7 MB, Solana mints as `svm:<mint>`) and `https://api.backpack.exchange/api/v1/assets` (~2.2 MB). Both exceed Next's 2 MB fetch-cache limit, so the app caches the parsed mint sets in memory.
+- Ondo: mint authority of NVDAon is `9foMHsSDq7nMg4WPusSz9eY7tyxyukqborA8GyU5cUxD`, which equals PDA(["mint_authority"], `XzTT4XB8m7sLD2xi6snefSasaswsKCxx5Tifjondogm`) (unit test in `lib/pda.test.ts`).

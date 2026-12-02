@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Pre-push gate: secret scan with an rc receipt.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+scripts/secret-scan.sh
+rc=$?
+echo "pre-push rc=$rc"
+exit $rc

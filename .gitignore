@@ -1,0 +1,14 @@
+node_modules
+.next
+out
+.env*
+!.env.example
+.vercel
+*.wav
+*.mp3
+*.m4a
+.DS_Store
+coverage
+*.tsbuildinfo
+next-env.d.ts
+npm-debug.log*

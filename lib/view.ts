@@ -1,7 +1,7 @@
 import "server-only";
 import { coingeckoPlan, findStock, marketFigures, solanaTokens } from "./coingecko";
 import { checkListed, issuerFor } from "./issuers";
-import { busyQuote, quoteBuy } from "./jupiter";
+import { quoteBuy } from "./jupiter";
 import { effectiveMultiplier, effectivePrice, premium, toUiAmount } from "./math";
 import { mintInfos, type MintInfo } from "./solana";
 import { DEFAULT_SYMBOL, parseSymbol } from "./symbol";
@@ -125,8 +125,7 @@ export async function getTicker(query: string): Promise<TickerView> {
 /** Jupiter quotes for every token at every size, one at a time. */
 export async function getQuotes(view: TickerView): Promise<QuoteMap> {
   const out: QuoteMap = {};
-  // One call never enqueues more than 3 quotes per token.
-  let budget = SIZES.length * view.tokens.length;
+  // Hard cap: at most SIZES.length (3) quotes per token per call, by this loop shape.
   for (const size of SIZES) {
     for (const row of view.tokens) {
       out[row.mint] ??= {};
@@ -134,7 +133,7 @@ export async function getQuotes(view: TickerView): Promise<QuoteMap> {
         out[row.mint][size] = { ok: false, reason: "Mint unreadable", at: Date.now() };
         continue;
       }
-      const q = budget-- > 0 ? await quoteBuy(row.mint, size) : busyQuote();
+      const q = await quoteBuy(row.mint, size);
       if (!q.ok) {
         out[row.mint][size] = { ok: false, reason: q.reason, at: q.at };
         continue;

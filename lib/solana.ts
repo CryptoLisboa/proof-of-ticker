@@ -10,8 +10,10 @@ export interface MintInfo {
   /** Owning token program id. */
   owner: string;
   decimals: number;
-  /** Authorities of the scaled UI and pausable extensions, when present. */
-  extensionAuthorities: string[];
+  /** Authority of the scaled UI amount extension, when present. */
+  scaledUiAuthority: string | null;
+  /** Authority of the pausable extension, when present. */
+  pauseAuthority: string | null;
   mintAuthority: string | null;
   scaledUi: ScaledUi | null;
   paused: boolean;
@@ -60,7 +62,8 @@ export async function mintInfos(mints: string[]): Promise<Cached<Record<string, 
       out[mint] = {
         owner: acct!.owner,
         decimals: info.decimals,
-        extensionAuthorities: [s?.authority, p?.authority].filter((a): a is string => typeof a === "string"),
+        scaledUiAuthority: typeof s?.authority === "string" ? s.authority : null,
+        pauseAuthority: typeof p?.authority === "string" ? p.authority : null,
         mintAuthority: info.mintAuthority ?? null,
         scaledUi: s
           ? {

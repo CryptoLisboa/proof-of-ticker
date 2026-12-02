@@ -1,5 +1,6 @@
 import "server-only";
-import { cached, fetchJson } from "./cache";
+import { cached, fetchJson, fetchText } from "./cache";
+import { ondoAuthoritiesOk, parseOndoCsv } from "./ondo-check";
 import { findProgramAddress } from "./pda";
 import type { MintInfo } from "./solana";
 import type { ListStatus } from "./types";
@@ -26,7 +27,11 @@ export interface IssuerDef {
 }
 
 const ONDO_PROGRAM = "XzTT4XB8m7sLD2xi6snefSasaswsKCxx5Tifjondogm";
-const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+// The CSV that docs.ondo.finance/addresses links for Ondo Global Markets
+// (hosted on Dropbox, not on an Ondo domain; it has a "Solana Deployed
+// Address" column). Primary check; the on-chain check is the fallback.
+const ONDO_LIST_URL =
+  "https://www.dropbox.com/scl/fi/qjfxyg748mx0dwi6up86d/EXTERNAL-Ondo-GM-Tokens-Ondo-GM-Tokens.csv?rlkey=n3no1w78wrah3umsl0nr9s77i&dl=1";
 
 export const ISSUERS: IssuerDef[] = [
   {
@@ -51,13 +56,14 @@ export const ISSUERS: IssuerDef[] = [
     key: "ondo",
     name: "Ondo Global Markets",
     coingeckoIssuerIds: ["ondo-tokenized-assets"],
-    listLabel: "Ondo program",
+    listLabel: "Ondo list",
     sourceUrl: "https://github.com/ondoprotocol/global-markets-solana",
     method:
-      "Token-2022 mint whose mint, scaled-amount and pause authorities all equal the mint_authority address derived from Ondo's Global Markets program " +
-      `(${ONDO_PROGRAM}).`,
+      "Mint appears in the Solana column of the mint list Ondo links from docs.ondo.finance/addresses. If that file cannot be fetched, " +
+      "falls back to an on-chain check: Token-2022 mint whose mint, scaled-amount and pause authorities all equal the mint_authority address " +
+      `derived from Ondo's Global Markets program (${ONDO_PROGRAM}).`,
     limitation:
-      "Ondo publishes its full mint list as a downloadable file at docs.ondo.finance/addresses, not as a public API, so this app checks on-chain authorities instead. That is weaker than a list: anyone creating a mint could assign these authorities to Ondo's address.",
+      "The list is a CSV on Dropbox that Ondo's docs link, not an API, and it is not versioned. The on-chain fallback is weaker than a list: anyone creating a mint could assign these authorities to Ondo's address.",
     color: "#1e40af",
   },
 ];
@@ -105,6 +111,14 @@ async function backpackMints() {
   });
 }
 
+async function ondoMints() {
+  return cached("list:ondo", LIST_TTL_MS, async () => {
+    const set = parseOndoCsv(await fetchText(ONDO_LIST_URL, {}, 20_000));
+    if (set.size === 0) throw new Error("Ondo list came back empty");
+    return set;
+  });
+}
+
 let ondoAuthority: string | null = null;
 export function ondoMintAuthority(): string {
   ondoAuthority ??= findProgramAddress([new TextEncoder().encode("mint_authority")], ONDO_PROGRAM);
@@ -121,7 +135,7 @@ export async function checkListed(issuer: IssuerDef | null, mint: string, info: 
       const r = await xstocksMints();
       const hit = r.value.get(mint);
       if (!hit) return { state: "off", label: "Not on xStocks list", checkedAt: r.fetchedAt };
-      return { state: "on", label: issuer.listLabel, note: hit.halted ? "Issuer marks trading halted" : undefined, checkedAt: r.fetchedAt };
+      return { state: "on", label: issuer.listLabel, note: hit.halted ? "Issuer marks trading halted" : undefined, halted: hit.halted, checkedAt: r.fetchedAt };
     }
     if (issuer.key === "backpack") {
       const r = await backpackMints();
@@ -129,17 +143,23 @@ export async function checkListed(issuer: IssuerDef | null, mint: string, info: 
         ? { state: "on", label: issuer.listLabel, checkedAt: r.fetchedAt }
         : { state: "off", label: "Not on Backpack list", checkedAt: r.fetchedAt };
     }
-    // Ondo: on-chain mint authority check.
-    if (!info) return { state: "unknown", label: "Check unavailable", reason: "Mint account not readable", checkedAt: now };
-    const pda = ondoMintAuthority();
-    const ok =
-      info.owner === TOKEN_2022 &&
-      info.mintAuthority === pda &&
-      info.extensionAuthorities.length > 0 &&
-      info.extensionAuthorities.every((a) => a === pda);
+    // Ondo: published list first, on-chain authorities if the list is unavailable.
+    try {
+      const r = await ondoMints();
+      return r.value.has(mint)
+        ? { state: "on", label: issuer.listLabel, checkedAt: r.fetchedAt }
+        : { state: "off", label: "Not on Ondo list", checkedAt: r.fetchedAt };
+    } catch {
+      // fall through to the on-chain check
+    }
+    if (!info) return { state: "unknown", label: "Check unavailable", reason: "Ondo list unavailable and mint account not readable", checkedAt: now };
+    const ok = ondoAuthoritiesOk(
+      { owner: info.owner, mintAuthority: info.mintAuthority, scaledUiAuthority: info.scaledUiAuthority, pauseAuthority: info.pauseAuthority },
+      ondoMintAuthority(),
+    );
     return ok
-      ? { state: "on", label: issuer.listLabel, checkedAt: now }
-      : { state: "off", label: "Not minted by Ondo program", checkedAt: now };
+      ? { state: "on", label: issuer.listLabel, note: "Ondo list unavailable: matched by on-chain authorities", checkedAt: now }
+      : { state: "off", label: "Not minted by Ondo program", note: "Ondo list unavailable: checked on-chain authorities", checkedAt: now };
   } catch (err) {
     return {
       state: "unknown",

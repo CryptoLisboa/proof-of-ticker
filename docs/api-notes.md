@@ -105,3 +105,14 @@ Docs host moved: `dev.jup.ag` 301-redirects to `developers.jup.ag`.
 | Lite API | `lite-api.jup.ag` is being phased out | [migration](https://developers.jup.ag/docs/portal/migration.md) |
 
 Quote budget: 3 quotes (the $100, $1k and $10k buys) per token times several tokens exceeds 30/min fast. Use a free key (60/min), cache quotes for a few seconds, fetch only on selection.
+
+## Live check (2026-12-02 ~13:40Z, keyless public API)
+
+- `GET https://api.coingecko.com/api/v3/rwas/markets?symbols=NVDA` → 200, one row `id: nvidia`, `asset_type: stock`, `tokenized_market_data.current_price` (aggregated onchain price, not Nasdaq).
+- `GET /rwas/nvidia?tokens=true` → 200, 13 tokens; `tokens[].platforms.solana` is present for exactly three:
+  - `nvidia-xstock` (xStocks) `Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh`
+  - `nvidia-ondo-tokenized-stock` (Ondo Finance) `gEGtLTPNQ7jcg25zTetkbmF7teoDLcrfTnQfmn2ondo`
+  - `nvidia-backpack-securities` (Backpack Securities) `NVDAVuiB7hwd3m5Wa1JuHNovPaPG6BH1QNztbKFxNjv`
+- This resolves the "solana key UNCONFIRMED" item above: the key name is `solana`.
+- `/coins/markets?category=xstocks-ecosystem` → 200 keyless.
+- Keyless calls share a per-IP limit; production uses the Demo/Analyst key server-side.

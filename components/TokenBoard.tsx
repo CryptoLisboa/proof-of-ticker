@@ -43,8 +43,9 @@ function ListChip({ row }: { row: TokenRow }) {
     );
   }
   if (l.state === "off") {
+    const tip = [l.note, row.issuer.method].filter(Boolean).join(" ");
     return (
-      <span className="chip caution" data-tip={row.issuer.method ?? undefined} tabIndex={0}>
+      <span className="chip caution" data-tip={tip || undefined} tabIndex={0}>
         <Warn />
         {l.label}
       </span>
@@ -113,7 +114,6 @@ export function TokenBoard({
   // "Best" only goes to a token on its issuer's list that is not paused or
   // halted, and only among the rows in view.
   const bestAmong = (rows: TokenRow[], s: Size): TokenRow | null => pickBest(rows, (t) => priceAt(t, s));
-  const bestAt = (s: Size): TokenRow | null => bestAmong(listed, s);
 
   const shown = filter === "off" ? [] : listed;
   const shownOff = filter === "on" ? [] : notListed;
@@ -199,7 +199,7 @@ export function TokenBoard({
         ) : (
           <span className="muted">
             {view.tokens.length === 0
-              ? `No Solana copies of ${sym} found.`
+              ? `No Solana copies of ${sym} yet.`
               : filter === "off"
               ? "No listed token in view."
               : `No quote at ${sizeLabel(size)} for a token on its issuer's list right now.`}
@@ -306,7 +306,7 @@ export function TokenBoard({
                   </td>
                   {SIZES.map((s) => {
                     const c = quotes[t.mint]?.[s];
-                    const win = bestAt(s) === t;
+                    const win = bestAmong(shown, s) === t;
                     return (
                       <td key={s} className={`num${s === size ? " sel" : ""}${win ? " win" : ""}`}>
                         {!c ? "—" : !c.ok ? <span className="muted">{c.reason}</span> : hasRef && c.premium != null ? pct(c.premium) : usd(c.price)}

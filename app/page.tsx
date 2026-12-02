@@ -98,7 +98,11 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       ) : view.error ? (
         <div className="notice">
           <Info />
-          <span>{view.error}. Try again in a minute, or pick another ticker.</span>
+          <span>
+            {view.errorKind === "not-found"
+              ? `No tokenized copies of ${sym} found on CoinGecko. Try another ticker.`
+              : `${view.error}. Try again in a minute, or pick another ticker.`}
+          </span>
         </div>
       ) : (
         <Suspense key={sym} fallback={<Loading sym={sym} count={view.tokens.length} />}>

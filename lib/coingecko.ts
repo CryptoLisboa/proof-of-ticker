@@ -149,7 +149,7 @@ export async function marketFigures(
         };
       }
     }
-    return { value: out, fetchedAt: keyedFetchedAt, stale: keyedStale };
+    return { value: out, fetchedAt: Number.isFinite(keyedFetchedAt) ? keyedFetchedAt : Date.now(), stale: keyedStale };
   }
 
   let stale = false;
@@ -169,5 +169,5 @@ export async function marketFigures(
       };
     }
   }
-  return { value: out, fetchedAt, stale };
+  return { value: out, fetchedAt: Number.isFinite(fetchedAt) ? fetchedAt : Date.now(), stale };
 }

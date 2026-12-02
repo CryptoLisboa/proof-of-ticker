@@ -133,10 +133,12 @@ export async function marketFigures(
   const out: Record<string, MarketFigures> = {};
 
   if (config().plan !== "public") {
-    let last: Cached<unknown> | null = null;
+    let keyedStale = false;
+    let keyedFetchedAt = Infinity;
     for (const batch of chunk(tokens.map((t) => t.mint), MARKET_BATCH)) {
       const r = await cg<OnchainMulti>(`/onchain/networks/solana/tokens/multi/${batch.map(encodeURIComponent).join(",")}`, 60_000);
-      last = r;
+      keyedStale ||= r.stale;
+      keyedFetchedAt = Math.min(keyedFetchedAt, r.fetchedAt);
       for (const t of r.value.data ?? []) {
         const a = t.attributes;
         out[a.address] = {
@@ -147,16 +149,14 @@ export async function marketFigures(
         };
       }
     }
-    return { value: out, fetchedAt: last?.fetchedAt ?? Date.now(), stale: last?.stale ?? false };
+    return { value: out, fetchedAt: keyedFetchedAt, stale: keyedStale };
   }
 
-  let last: Cached<unknown> | null = null;
   let stale = false;
   let fetchedAt = Infinity;
   for (const batch of chunk(tokens, MARKET_BATCH)) {
     const ids = batch.map((t) => t.coinId).join(",");
     const r = await cg<CoinMarket[]>(`/coins/markets?vs_currency=usd&ids=${encodeURIComponent(ids)}`, 60_000);
-    last = r;
     stale ||= r.stale;
     fetchedAt = Math.min(fetchedAt, r.fetchedAt);
     for (const t of batch) {
@@ -169,5 +169,5 @@ export async function marketFigures(
       };
     }
   }
-  return { value: out, fetchedAt: last ? fetchedAt : Date.now(), stale };
+  return { value: out, fetchedAt, stale };
 }

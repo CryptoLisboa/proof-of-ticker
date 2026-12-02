@@ -158,7 +158,7 @@ export async function checkListed(issuer: IssuerDef | null, mint: string, info: 
       ondoMintAuthority(),
     );
     return ok
-      ? { state: "on", label: issuer.listLabel, note: "Ondo list unavailable: matched by on-chain authorities", checkedAt: now }
+      ? { state: "on", label: "Ondo on-chain match", note: "Ondo list unavailable: matched by on-chain authorities", checkedAt: now }
       : { state: "off", label: "Not minted by Ondo program", note: "Ondo list unavailable: checked on-chain authorities", checkedAt: now };
   } catch (err) {
     return {

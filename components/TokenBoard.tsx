@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Caret, Check, Info, SolanaDot, Warn } from "./icons";
 import { pct, shortMint, sizeLabel, usd, usdCompact, utcTime } from "@/lib/format";
+import { pickBest, strongCaution } from "@/lib/board-logic";
 import { extraCost } from "@/lib/math";
 import { SIZES, type QuoteCell, type QuoteMap, type Size, type TickerView, type TokenRow } from "@/lib/types";
 
@@ -109,20 +110,15 @@ export function TokenBoard({
     const c = quotes[t.mint]?.[s];
     return c && c.ok ? c.price : null;
   };
-  // "Best" only ever goes to a token on its issuer's list.
-  const bestAt = (s: Size): TokenRow | null => {
-    let b: TokenRow | null = null;
-    for (const t of listed) {
-      const p = priceAt(t, s);
-      if (p != null && (b == null || p < (priceAt(b, s) as number))) b = t;
-    }
-    return b;
-  };
-  const best = bestAt(size);
-  const bestCell = best ? (quotes[best.mint]?.[size] as Extract<QuoteCell, { ok: true }>) : null;
+  // "Best" only goes to a token on its issuer's list that is not paused or
+  // halted, and only among the rows in view.
+  const bestAmong = (rows: TokenRow[], s: Size): TokenRow | null => pickBest(rows, (t) => priceAt(t, s));
+  const bestAt = (s: Size): TokenRow | null => bestAmong(listed, s);
 
   const shown = filter === "off" ? [] : listed;
   const shownOff = filter === "on" ? [] : notListed;
+  const best = bestAmong(shown, size);
+  const bestCell = best ? (quotes[best.mint]?.[size] as Extract<QuoteCell, { ok: true }>) : null;
   const scope = view.tokens.find((t) => t.market)?.market?.scope ?? null;
 
   const colCount = hasRef ? 10 : 9;
@@ -204,6 +200,8 @@ export function TokenBoard({
           <span className="muted">
             {view.tokens.length === 0
               ? `No Solana copies of ${sym} found.`
+              : filter === "off"
+              ? "No listed token in view."
               : `No quote at ${sizeLabel(size)} for a token on its issuer's list right now.`}
           </span>
         )}
@@ -321,15 +319,26 @@ export function TokenBoard({
           </table>
         </div>
         <div>
-          {notListed.filter((t) => t.list.state === "off").map((t) => (
+          {view.tokens.filter(strongCaution).map((t) => (
             <div className="caution-box" key={t.mint}>
               <Warn />
               <span>
-                <b>{t.symbol}</b> ({shortMint(t.mint)}) is labelled {t.issuer.name} but is <b>not on the issuer&apos;s list</b>. It never
-                gets a &ldquo;Best&rdquo; tag here. Check the mint before you buy.
+                <b>{t.symbol}</b> ({shortMint(t.mint)}) {cautionText(t)} It never gets a &ldquo;Best&rdquo; tag here. Check the mint before
+                you buy.
               </span>
             </div>
           ))}
+          {view.tokens
+            .filter((t) => !strongCaution(t) && t.list.state === "unknown")
+            .map((t) => (
+              <div className="notice" key={t.mint} style={{ marginBottom: 16 }}>
+                <Info />
+                <span>
+                  <b>{t.symbol}</b> ({shortMint(t.mint)}): the {t.issuer.name} check could not run{t.list.state === "unknown" ? ` (${t.list.reason})` : ""}.
+                  It never gets a &ldquo;Best&rdquo; tag until it passes.
+                </span>
+              </div>
+            ))}
           {!hasRef && (
             <div className="notice" style={{ marginBottom: 16 }}>
               <Info />
@@ -356,6 +365,14 @@ export function TokenBoard({
       </div>
     </section>
   );
+}
+
+function cautionText(t: TokenRow): string {
+  const parts: string[] = [];
+  if (t.paused) parts.push("is paused");
+  if (t.halted) parts.push("is marked trading halted by its issuer");
+  if (t.list.state === "off") parts.push(`is labelled ${t.issuer.name} but is not on the issuer's list`);
+  return parts.join(", and ") + ".";
 }
 
 function dedupeIssuers(rows: TokenRow[]) {
@@ -394,6 +411,7 @@ function Row({
           </small>
           {isBest && <span className="best">Best at {sizeLabel(size)}</span>}
           {t.paused && <span className="chip caution">Paused</span>}
+          {t.halted && <span className="chip caution">Trading halted</span>}
         </span>
       </td>
       <td>

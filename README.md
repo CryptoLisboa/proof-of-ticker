@@ -29,24 +29,24 @@ All keys are read on the server only. `.env.local` is gitignored.
 
 ## How CoinGecko API is used
 
-All calls run server-side (`lib/coingecko.ts`) through one in-process cache that serves the last good value if a refresh fails.
+All calls run server-side (`lib/coingecko.ts`) with at most 2 in flight and at most 2 retries on HTTP 429, through one in-process LRU cache that serves the last good value if a refresh fails.
 
 1. `GET /rwas/markets?symbols=NVDA` resolves the ticker to an RWA id (cached 10 min).
 2. `GET /rwas/{id}?tokens=true` lists every tokenized copy; the app keeps those with a `platforms.solana` mint (cached 10 min).
-3. With a key: `GET /onchain/networks/solana/tokens/multi/{mints}` gives Solana price, total reserve (liquidity) and 24h volume (cached 60 s). Keyless: `GET /coins/markets?ids=...` gives price and volume across all chains.
+3. With a key: `GET /onchain/networks/solana/tokens/multi/{mints}` gives Solana price, total reserve (liquidity) and 24h volume (cached 60 s; mints are requested in batches of 30). Keyless: `GET /coins/markets?ids=...` gives price and volume across all chains.
 4. `GET /rwas/markets?asset_type=stock&per_page=250` fills the ticker picker (cached 1 h).
 
 The table caption and the footer link to CoinGecko with "Data provided by CoinGecko".
 
 ## How Solana is used
 
-- **Quotes:** Jupiter Swap V2 `GET /swap/v2/order` (no taker, so quote only) buys each mint with $100, $1,000 and $10,000 USDC. Effective price = USDC in / tokens out. Calls run one at a time at the documented rate and are cached 15 s.
+- **Quotes:** Jupiter Swap V2 `GET /swap/v2/order` (no taker, so quote only) buys each mint with $100, $1,000 and $10,000 USDC. Effective price = USDC in / tokens out. Calls run one at a time at the documented rate, are cached 15 s, and identical in-flight requests share one call. The queue holds at most 30 pending quotes; beyond that a cell shows "Busy, try again shortly". One page or API call asks for at most 3 quotes per token.
 - **Mint accounts:** one `getMultipleAccounts` RPC call reads decimals, the Token-2022 scaled UI multiplier (the scheduled `newMultiplier` once its timestamp passes) and the pause flag. Tokens out = raw amount / 10^decimals x multiplier.
 - **Issuer checks** (`lib/issuers.ts`):
   - xStocks: mint appears as a Solana deployment in `https://api.xstocks.fi/api/v1/token`.
   - Backpack: mint appears as a Solana contract in `https://api.backpack.exchange/api/v1/assets`.
-  - Ondo: no public machine-readable list (the full list is a file download linked from docs.ondo.finance/addresses), so the app checks that the mint is Token-2022 and that its mint, scaled-amount and pause authorities all equal the `mint_authority` PDA of Ondo's Global Markets program `XzTT4XB8m7sLD2xi6snefSasaswsKCxx5Tifjondogm`, derived in `lib/pda.ts`. This is weaker than a list (a mint creator can assign any authority), and the UI says so. Tokens only come from CoinGecko's mapping, which limits exposure.
-- "Best" goes to the cheapest effective price at the selected size among tokens that pass their issuer check. A token that fails gets a caution chip and never gets "Best".
+  - Ondo: mint appears in the Solana column of the mint list that docs.ondo.finance/addresses links (a CSV hosted on Dropbox, not an Ondo API, not versioned). If that file cannot be fetched, the app falls back to an on-chain check: Token-2022 mint whose mint, scaled-amount and pause authorities are all present and equal to the `mint_authority` PDA of Ondo's Global Markets program `XzTT4XB8m7sLD2xi6snefSasaswsKCxx5Tifjondogm` (`lib/pda.ts`). The fallback is weaker (a mint creator can assign any authority), and the chip says when it was used.
+- "Best" goes to the cheapest effective price at the selected size among tokens in view that pass their issuer check and are neither paused nor marked trading-halted. A token that fails, is paused or is halted gets a caution chip and never gets "Best"; an unknown check gets a softer note.
 - Reference price: `lib/stock-price.ts` is a provider interface; Finnhub `/quote` is implemented.
 
 ## Screenshots

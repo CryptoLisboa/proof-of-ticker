@@ -1,5 +1,7 @@
 import "server-only";
-import { cached, fetchJson } from "./cache";
+import { fetchJson } from "./cache";
+import { evictLru, touch } from "./lru";
+import { BUSY, createBoundedQueue } from "./quote-queue";
 import { usdcToBaseUnits } from "./math";
 
 // Jupiter Swap V2 quote (no taker = quote only, no transaction).
@@ -14,24 +16,18 @@ function key(): string {
   return process.env.JUPITER_API_KEY?.trim() ?? "";
 }
 
-// Queue state lives on globalThis so every module instance in the
-// process shares one rate limit.
-const q = globalThis as typeof globalThis & { __potJup?: { chain: Promise<unknown>; lastCall: number } };
-const state = (q.__potJup ??= { chain: Promise.resolve(), lastCall: 0 });
-
-/** Run `fn` after the previous queued call, at most one call per `gapMs`. */
-function throttled<T>(fn: () => Promise<T>): Promise<T> {
-  const gapMs = key() ? 1_050 : 2_100;
-  const run = async () => {
-    const wait = state.lastCall + gapMs - Date.now();
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    state.lastCall = Date.now();
-    return fn();
-  };
-  const p = state.chain.then(run, run);
-  state.chain = p.catch(() => undefined);
-  return p;
-}
+// Queue and quote cache live on globalThis so every module instance in the
+// process shares one rate limit. The queue is bounded: when MAX_PENDING
+// quotes already wait, new requests get a "busy" cell instead of piling up.
+const MAX_PENDING = 30;
+const MAX_CACHED = 200;
+const BUSY_REASON = "Busy, try again shortly";
+const g = globalThis as typeof globalThis & {
+  __potJupQueue?: ReturnType<typeof createBoundedQueue>;
+  __potJupQuotes?: Map<string, { quote: Quote & { ok: true }; at: number }>;
+};
+const queue = (g.__potJupQueue ??= createBoundedQueue(MAX_PENDING, () => (key() ? 1_050 : 2_100)));
+const recent = (g.__potJupQuotes ??= new Map());
 
 interface OrderResponse {
   outAmount?: string;
@@ -47,28 +43,43 @@ export type Quote =
   | { ok: true; outRaw: string; route: string; priceImpactPct: number | null; at: number }
   | { ok: false; reason: string; at: number };
 
+async function fetchQuote(outputMint: string, usd: number): Promise<Quote & { ok: true }> {
+  const qs = new URLSearchParams({ inputMint: USDC_MINT, outputMint, amount: usdcToBaseUnits(usd) });
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (key()) headers["x-api-key"] = key();
+  const body = await fetchJson<OrderResponse>(`${ORDER_URL}?${qs}`, { headers }, 12_000);
+  if (!body.outAmount || body.outAmount === "0") {
+    throw new Error(body.errorMessage || body.error || "No route");
+  }
+  const labels = [...new Set((body.routePlan ?? []).map((p) => p.swapInfo?.label).filter(Boolean))];
+  const impact = body.priceImpact ?? body.priceImpactPct;
+  return {
+    ok: true,
+    outRaw: body.outAmount,
+    route: labels.join(" + ") || body.swapType || "Jupiter",
+    priceImpactPct: impact == null ? null : Number(impact),
+    at: Date.now(),
+  };
+}
+
+export function busyQuote(): Quote {
+  return { ok: false, reason: BUSY_REASON, at: Date.now() };
+}
+
+/**
+ * Order: fresh cached quote (15 s) -> coalesce with an identical in-flight
+ * request -> bounded queue (busy cell when full). Never throws.
+ */
 export async function quoteBuy(outputMint: string, usd: number): Promise<Quote> {
+  const k = `${outputMint}:${usd}`;
+  const hit = touch(recent, k);
+  if (hit && Date.now() - hit.at < QUOTE_TTL_MS) return hit.quote;
   try {
-    const r = await cached(`jup:${outputMint}:${usd}`, QUOTE_TTL_MS, () =>
-      throttled(async () => {
-        const qs = new URLSearchParams({ inputMint: USDC_MINT, outputMint, amount: usdcToBaseUnits(usd) });
-        const headers: Record<string, string> = { accept: "application/json" };
-        if (key()) headers["x-api-key"] = key();
-        const body = await fetchJson<OrderResponse>(`${ORDER_URL}?${qs}`, { headers }, 12_000);
-        if (!body.outAmount || body.outAmount === "0") {
-          throw new Error(body.errorMessage || body.error || "No route");
-        }
-        const labels = [...new Set((body.routePlan ?? []).map((p) => p.swapInfo?.label).filter(Boolean))];
-        const impact = body.priceImpact ?? body.priceImpactPct;
-        return {
-          outRaw: body.outAmount,
-          route: labels.join(" + ") || body.swapType || "Jupiter",
-          priceImpactPct: impact == null ? null : Number(impact),
-        };
-      }),
-      0, // quotes must be live: never serve a stale one
-    );
-    return { ok: true, ...r.value, at: r.fetchedAt };
+    const r = await queue.run(k, () => fetchQuote(outputMint, usd));
+    if (r === BUSY) return busyQuote();
+    evictLru(recent, MAX_CACHED);
+    recent.set(k, { quote: r, at: r.at });
+    return r;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const reason = /HTTP 429/.test(msg) ? "Rate limited, retry shortly" : "No route";

@@ -1,4 +1,5 @@
 import "server-only";
+import { evictLru, touch } from "./lru";
 
 // Small in-process cache for upstream calls.
 // - Fresh hits are served for `ttlMs`.
@@ -29,11 +30,8 @@ function prune(now: number) {
   for (const [k, v] of store) {
     if (!v.inflight && now - Math.max(v.at, v.error?.at ?? 0) > MAX_AGE_MS) store.delete(k);
   }
-  // Still full: drop the oldest insertions (Map keeps insertion order).
-  for (const [k, v] of store) {
-    if (store.size < MAX_ENTRIES) break;
-    if (!v.inflight) store.delete(k);
-  }
+  // Still full: drop least recently used (reads re-insert, see `touch`).
+  evictLru(store, MAX_ENTRIES, (v) => Boolean(v.inflight));
 }
 
 export interface Cached<T> {
@@ -50,7 +48,7 @@ export async function cached<T>(
   staleMs = 30 * 60_000,
 ): Promise<Cached<T>> {
   const now = Date.now();
-  let e = store.get(key) as Entry<T> | undefined;
+  let e = touch(store, key) as Entry<T> | undefined;
   if (!e) {
     prune(now);
     e = { at: 0 };
@@ -103,4 +101,11 @@ export async function fetchJson<T>(url: string, init: RequestInit = {}, timeoutM
     throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
   }
   return (await res.json()) as T;
+}
+
+/** Like fetchJson, for text bodies (CSV). */
+export async function fetchText(url: string, init: RequestInit = {}, timeoutMs = 10_000): Promise<string> {
+  const res = await fetch(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
+  return res.text();
 }

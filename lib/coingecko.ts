@@ -1,5 +1,6 @@
 import "server-only";
 import { cached, fetchJson, type Cached } from "./cache";
+import { createLimiter } from "./limiter";
 import type { MarketFigures } from "./types";
 
 // CoinGecko API client (server-side only).
@@ -19,7 +20,11 @@ function config(): { plan: Plan; base: string; headers: Record<string, string> }
   return { plan, base: "https://api.coingecko.com/api/v3", headers: { "x-cg-demo-api-key": key } };
 }
 
-/** Retry on 429 with a short backoff: keyless limits are per IP and shared. */
+// At most 2 CoinGecko calls at once, process-wide.
+const gl = globalThis as typeof globalThis & { __potCgLimit?: ReturnType<typeof createLimiter> };
+const limit = (gl.__potCgLimit ??= createLimiter(2));
+
+/** Retry on 429 with a short backoff (max 2 retries): keyless limits are per IP and shared. */
 async function withRetry<T>(fn: () => Promise<T>, delays = [2_000, 6_000]): Promise<T> {
   for (let i = 0; ; i++) {
     try {
@@ -39,7 +44,7 @@ export function coingeckoPlan(): Plan {
 async function cg<T>(path: string, ttlMs: number): Promise<Cached<T>> {
   const { base, headers, plan } = config();
   return cached(`cg:${plan}:${path}`, ttlMs, () => withRetry(() =>
-    fetchJson<T>(`${base}${path}`, { headers: { accept: "application/json", ...headers } }),
+    limit(() => fetchJson<T>(`${base}${path}`, { headers: { accept: "application/json", ...headers } })),
   ));
 }
 
@@ -107,6 +112,10 @@ interface CoinMarket {
   total_volume: number | null;
 }
 
+/** Batch size for market calls: CoinGecko caps multi-token requests at 30. */
+const MARKET_BATCH = 30;
+const chunk = <T,>(a: T[], n: number): T[][] => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
+
 const num = (v: unknown): number | null => {
   const n = typeof v === "string" ? Number(v) : typeof v === "number" ? v : NaN;
   return Number.isFinite(n) ? n : null;
@@ -124,30 +133,41 @@ export async function marketFigures(
   const out: Record<string, MarketFigures> = {};
 
   if (config().plan !== "public") {
-    const mints = tokens.map((t) => t.mint).slice(0, 30);
-    const r = await cg<OnchainMulti>(`/onchain/networks/solana/tokens/multi/${mints.join(",")}`, 60_000);
-    for (const t of r.value.data ?? []) {
-      const a = t.attributes;
-      out[a.address] = {
-        priceUsd: num(a.price_usd),
-        liquidityUsd: num(a.total_reserve_in_usd),
-        volume24hUsd: num(a.volume_usd?.h24),
-        scope: "solana",
-      };
+    let last: Cached<unknown> | null = null;
+    for (const batch of chunk(tokens.map((t) => t.mint), MARKET_BATCH)) {
+      const r = await cg<OnchainMulti>(`/onchain/networks/solana/tokens/multi/${batch.map(encodeURIComponent).join(",")}`, 60_000);
+      last = r;
+      for (const t of r.value.data ?? []) {
+        const a = t.attributes;
+        out[a.address] = {
+          priceUsd: num(a.price_usd),
+          liquidityUsd: num(a.total_reserve_in_usd),
+          volume24hUsd: num(a.volume_usd?.h24),
+          scope: "solana",
+        };
+      }
     }
-    return { ...r, value: out };
+    return { value: out, fetchedAt: last?.fetchedAt ?? Date.now(), stale: last?.stale ?? false };
   }
 
-  const ids = tokens.map((t) => t.coinId).join(",");
-  const r = await cg<CoinMarket[]>(`/coins/markets?vs_currency=usd&ids=${encodeURIComponent(ids)}`, 60_000);
-  for (const t of tokens) {
-    const m = r.value.find((c) => c.id === t.coinId);
-    out[t.mint] = {
-      priceUsd: num(m?.current_price),
-      liquidityUsd: null,
-      volume24hUsd: num(m?.total_volume),
-      scope: "all-chains",
-    };
+  let last: Cached<unknown> | null = null;
+  let stale = false;
+  let fetchedAt = Infinity;
+  for (const batch of chunk(tokens, MARKET_BATCH)) {
+    const ids = batch.map((t) => t.coinId).join(",");
+    const r = await cg<CoinMarket[]>(`/coins/markets?vs_currency=usd&ids=${encodeURIComponent(ids)}`, 60_000);
+    last = r;
+    stale ||= r.stale;
+    fetchedAt = Math.min(fetchedAt, r.fetchedAt);
+    for (const t of batch) {
+      const m = r.value.find((c) => c.id === t.coinId);
+      out[t.mint] = {
+        priceUsd: num(m?.current_price),
+        liquidityUsd: null,
+        volume24hUsd: num(m?.total_volume),
+        scope: "all-chains",
+      };
+    }
   }
-  return { ...r, value: out };
+  return { value: out, fetchedAt: last ? fetchedAt : Date.now(), stale };
 }

@@ -3,8 +3,9 @@ import { Suspense } from "react";
 import { TokenBoard } from "@/components/TokenBoard";
 import { Info, Mark } from "@/components/icons";
 import { listStocks } from "@/lib/coingecko";
+import { DEFAULT_SYMBOL } from "@/lib/symbol";
 import { usd, utcStamp, utcTime } from "@/lib/format";
-import { SIZES, getQuotes, getTicker, normaliseSymbol, type Size, type TickerView } from "@/lib/view";
+import { SIZES, getQuotes, getTicker, parseSymbol, type Size, type TickerView } from "@/lib/view";
 
 export const dynamic = "force-dynamic";
 
@@ -14,17 +15,19 @@ const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v
 
 export default async function Page({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
-  const symbol = normaliseSymbol(first(sp.symbol));
+  const parsed = parseSymbol(first(sp.symbol));
+  const inputError = parsed.ok ? null : parsed.error;
+  const symbol = parsed.ok ? parsed.symbol : DEFAULT_SYMBOL;
   const sizeParam = Number(first(sp.size));
   const initialSize: Size = (SIZES as readonly number[]).includes(sizeParam) ? (sizeParam as Size) : 1_000;
 
   const [view, stocks] = await Promise.all([
-    getTicker(symbol),
+    inputError ? Promise.resolve(emptyView(first(sp.symbol) ?? "")) : getTicker(symbol),
     listStocks()
       .then((r) => r.value)
       .catch(() => []),
   ]);
-  const sym = view.stock?.symbol ?? view.query;
+  const sym = inputError ? (first(sp.symbol) ?? "").trim().slice(0, 10) : (view.stock?.symbol ?? view.query);
 
   return (
     <main className="wrap">
@@ -87,7 +90,12 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         </div>
       </div>
 
-      {view.error ? (
+      {inputError ? (
+        <div className="notice">
+          <Info />
+          <span>{inputError}.</span>
+        </div>
+      ) : view.error ? (
         <div className="notice">
           <Info />
           <span>{view.error}. Try again in a minute, or pick another ticker.</span>
@@ -109,6 +117,20 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       </footer>
     </main>
   );
+}
+
+function emptyView(query: string): TickerView {
+  return {
+    query,
+    stock: null,
+    error: null,
+    errorKind: null,
+    reference: null,
+    referenceReason: "Invalid ticker",
+    coingecko: { plan: "", fetchedAt: null, stale: false, marketError: null },
+    tokens: [],
+    generatedAt: Date.now(),
+  };
 }
 
 async function Quotes({ view, initialSize }: { view: TickerView; initialSize: Size }) {

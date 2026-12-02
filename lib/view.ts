@@ -1,9 +1,10 @@
 import "server-only";
 import { coingeckoPlan, findStock, marketFigures, solanaTokens } from "./coingecko";
 import { checkListed, issuerFor } from "./issuers";
-import { quoteBuy } from "./jupiter";
+import { busyQuote, quoteBuy } from "./jupiter";
 import { effectiveMultiplier, effectivePrice, premium, toUiAmount } from "./math";
 import { mintInfos, type MintInfo } from "./solana";
+import { DEFAULT_SYMBOL, parseSymbol } from "./symbol";
 import { referencePrice } from "./stock-price";
 import { SIZES, type QuoteMap, type TickerView, type TokenRow } from "./types";
 
@@ -13,9 +14,12 @@ export * from "./types";
 // `getTicker` (CoinGecko, RPC, lists, reference: fast) and `getQuotes`
 // (Jupiter at three sizes per token: slow under the keyless rate limit).
 
+export { parseSymbol } from "./symbol";
+
+/** Lenient form for callers that already validated: invalid input becomes the default. */
 export function normaliseSymbol(raw: string | null | undefined): string {
-  const s = (raw ?? "").trim().toUpperCase();
-  return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(s) ? s : "NVDA";
+  const p = parseSymbol(raw);
+  return p.ok ? p.symbol : DEFAULT_SYMBOL;
 }
 
 export async function getTicker(query: string): Promise<TickerView> {
@@ -24,6 +28,7 @@ export async function getTicker(query: string): Promise<TickerView> {
     query: symbol,
     stock: null,
     error: null,
+    errorKind: null,
     reference: null,
     referenceReason: null,
     coingecko: { plan: coingeckoPlan(), fetchedAt: null, stale: false, marketError: null },
@@ -38,11 +43,11 @@ export async function getTicker(query: string): Promise<TickerView> {
     stock = await findStock(symbol);
   } catch (err) {
     const ref = await refP;
-    return { ...base, ...refFields(ref), error: `CoinGecko unavailable (${errMsg(err)})` };
+    return { ...base, ...refFields(ref), error: `CoinGecko unavailable (${errMsg(err)})`, errorKind: "upstream" };
   }
   if (!stock.value) {
     const ref = await refP;
-    return { ...base, ...refFields(ref), error: `CoinGecko lists no tokenized stock for ${symbol}` };
+    return { ...base, ...refFields(ref), error: `CoinGecko lists no tokenized stock for ${symbol}`, errorKind: "not-found" };
   }
   base.stock = { id: stock.value.id, name: stock.value.name, symbol: stock.value.symbol.toUpperCase() };
 
@@ -51,7 +56,7 @@ export async function getTicker(query: string): Promise<TickerView> {
     tokens = await solanaTokens(stock.value.id);
   } catch (err) {
     const ref = await refP;
-    return { ...base, ...refFields(ref), error: `CoinGecko unavailable (${errMsg(err)})` };
+    return { ...base, ...refFields(ref), error: `CoinGecko unavailable (${errMsg(err)})`, errorKind: "upstream" };
   }
   const list = tokens.value.map((t) => ({ t, mint: t.platforms.solana }));
   base.coingecko.fetchedAt = tokens.fetchedAt;
@@ -79,6 +84,7 @@ export async function getTicker(query: string): Promise<TickerView> {
     list.map(async ({ t, mint }): Promise<TokenRow> => {
       const issuer = issuerFor(t.issuer_details?.id);
       const info = infoR[mint] ?? null;
+      const list = await checkListed(issuer, mint, info);
       const market = marketR.ok ? (marketR.r.value[mint] ?? null) : null;
       return {
         coinId: t.id,
@@ -106,7 +112,8 @@ export async function getTicker(query: string): Promise<TickerView> {
         decimals: info?.decimals ?? null,
         multiplier: effectiveMultiplier(info?.scaledUi ?? null, nowSec),
         paused: info?.paused ?? false,
-        list: await checkListed(issuer, mint, info),
+        halted: list.state === "on" && list.halted === true,
+        list,
         priceDiff: premium(market?.priceUsd ?? null, base.reference?.price ?? null),
       };
     }),
@@ -118,6 +125,8 @@ export async function getTicker(query: string): Promise<TickerView> {
 /** Jupiter quotes for every token at every size, one at a time. */
 export async function getQuotes(view: TickerView): Promise<QuoteMap> {
   const out: QuoteMap = {};
+  // One call never enqueues more than 3 quotes per token.
+  let budget = SIZES.length * view.tokens.length;
   for (const size of SIZES) {
     for (const row of view.tokens) {
       out[row.mint] ??= {};
@@ -125,7 +134,7 @@ export async function getQuotes(view: TickerView): Promise<QuoteMap> {
         out[row.mint][size] = { ok: false, reason: "Mint unreadable", at: Date.now() };
         continue;
       }
-      const q = await quoteBuy(row.mint, size);
+      const q = budget-- > 0 ? await quoteBuy(row.mint, size) : busyQuote();
       if (!q.ok) {
         out[row.mint][size] = { ok: false, reason: q.reason, at: q.at };
         continue;

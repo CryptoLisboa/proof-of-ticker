@@ -9,8 +9,8 @@ export interface MarketFigures {
 }
 
 export type ListStatus =
-  | { state: "on"; label: string; note?: string; checkedAt: number }
-  | { state: "off"; label: string; checkedAt: number }
+  | { state: "on"; label: string; note?: string; halted?: boolean; checkedAt: number }
+  | { state: "off"; label: string; note?: string; checkedAt: number }
   | { state: "unknown"; label: string; reason: string; checkedAt: number };
 
 export const SIZES = [100, 1_000, 10_000] as const;
@@ -35,6 +35,8 @@ export interface TokenRow {
   decimals: number | null;
   multiplier: number;
   paused: boolean;
+  /** Issuer marks trading halted. */
+  halted: boolean;
   list: ListStatus;
   /** CoinGecko price vs reference, fraction. */
   priceDiff: number | null;
@@ -51,6 +53,8 @@ export interface TickerView {
   query: string;
   stock: { id: string; name: string; symbol: string } | null;
   error: string | null;
+  /** "not-found" = no tokenized stock for the ticker; "upstream" = a data source failed. */
+  errorKind: "not-found" | "upstream" | null;
   reference: Reference | null;
   referenceReason: string | null;
   coingecko: { plan: string; fetchedAt: number | null; stale: boolean; marketError: string | null };

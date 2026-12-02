@@ -7,7 +7,11 @@ import type { ScaledUi } from "./math";
 // mint authority. SOLANA_RPC_URL overrides the public endpoint.
 
 export interface MintInfo {
+  /** Owning token program id. */
+  owner: string;
   decimals: number;
+  /** Authorities of the scaled UI and pausable extensions, when present. */
+  extensionAuthorities: string[];
   mintAuthority: string | null;
   scaledUi: ScaledUi | null;
   paused: boolean;
@@ -20,7 +24,7 @@ interface ParsedMint {
 }
 
 interface RpcResult {
-  result?: { value: ({ data: { parsed?: { info?: ParsedMint } } } | null)[] };
+  result?: { value: ({ owner: string; data: { parsed?: { info?: ParsedMint } } } | null)[] };
   error?: { message: string };
 }
 
@@ -44,7 +48,8 @@ export async function mintInfos(mints: string[]): Promise<Cached<Record<string, 
     if (!body.result) throw new Error(body.error?.message ?? "RPC error");
     const out: Record<string, MintInfo | null> = {};
     sorted.forEach((mint, i) => {
-      const info = body.result!.value[i]?.data?.parsed?.info;
+      const acct = body.result!.value[i];
+      const info = acct?.data?.parsed?.info;
       if (!info) {
         out[mint] = null;
         return;
@@ -53,7 +58,9 @@ export async function mintInfos(mints: string[]): Promise<Cached<Record<string, 
       const s = ext("scaledUiAmountConfig");
       const p = ext("pausableConfig");
       out[mint] = {
+        owner: acct!.owner,
         decimals: info.decimals,
+        extensionAuthorities: [s?.authority, p?.authority].filter((a): a is string => typeof a === "string"),
         mintAuthority: info.mintAuthority ?? null,
         scaledUi: s
           ? {

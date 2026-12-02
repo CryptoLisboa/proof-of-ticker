@@ -20,6 +20,21 @@ interface Entry<T> {
 const g = globalThis as typeof globalThis & { __potCache?: Map<string, Entry<unknown>> };
 const store = (g.__potCache ??= new Map<string, Entry<unknown>>());
 const ERROR_BACKOFF_MS = 10_000;
+const MAX_ENTRIES = 500;
+const MAX_AGE_MS = 60 * 60_000;
+
+/** Keys come partly from user input (the ticker), so bound the store. */
+function prune(now: number) {
+  if (store.size < MAX_ENTRIES) return;
+  for (const [k, v] of store) {
+    if (!v.inflight && now - Math.max(v.at, v.error?.at ?? 0) > MAX_AGE_MS) store.delete(k);
+  }
+  // Still full: drop the oldest insertions (Map keeps insertion order).
+  for (const [k, v] of store) {
+    if (store.size < MAX_ENTRIES) break;
+    if (!v.inflight) store.delete(k);
+  }
+}
 
 export interface Cached<T> {
   value: T;
@@ -35,8 +50,12 @@ export async function cached<T>(
   staleMs = 30 * 60_000,
 ): Promise<Cached<T>> {
   const now = Date.now();
-  const e = (store.get(key) as Entry<T> | undefined) ?? { at: 0 };
-  store.set(key, e);
+  let e = store.get(key) as Entry<T> | undefined;
+  if (!e) {
+    prune(now);
+    e = { at: 0 };
+    store.set(key, e);
+  }
 
   const hasValue = e.value !== undefined;
   if (hasValue && now - e.at < ttlMs) {

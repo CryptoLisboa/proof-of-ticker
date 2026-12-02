@@ -45,7 +45,7 @@ The table caption and the footer link to CoinGecko with "Data provided by CoinGe
 - **Issuer checks** (`lib/issuers.ts`):
   - xStocks: mint appears as a Solana deployment in `https://api.xstocks.fi/api/v1/token`.
   - Backpack: mint appears as a Solana contract in `https://api.backpack.exchange/api/v1/assets`.
-  - Ondo: no public machine-readable list (the full list is a file download linked from docs.ondo.finance/addresses), so the app checks that the mint authority equals the `mint_authority` PDA of Ondo's Global Markets program `XzTT4XB8m7sLD2xi6snefSasaswsKCxx5Tifjondogm`, derived in `lib/pda.ts`.
+  - Ondo: no public machine-readable list (the full list is a file download linked from docs.ondo.finance/addresses), so the app checks that the mint is Token-2022 and that its mint, scaled-amount and pause authorities all equal the `mint_authority` PDA of Ondo's Global Markets program `XzTT4XB8m7sLD2xi6snefSasaswsKCxx5Tifjondogm`, derived in `lib/pda.ts`. This is weaker than a list (a mint creator can assign any authority), and the UI says so. Tokens only come from CoinGecko's mapping, which limits exposure.
 - "Best" goes to the cheapest effective price at the selected size among tokens that pass their issuer check. A token that fails gets a caution chip and never gets "Best".
 - Reference price: `lib/stock-price.ts` is a provider interface; Finnhub `/quote` is implemented.
 

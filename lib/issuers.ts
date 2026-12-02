@@ -26,6 +26,7 @@ export interface IssuerDef {
 }
 
 const ONDO_PROGRAM = "XzTT4XB8m7sLD2xi6snefSasaswsKCxx5Tifjondogm";
+const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 
 export const ISSUERS: IssuerDef[] = [
   {
@@ -53,10 +54,10 @@ export const ISSUERS: IssuerDef[] = [
     listLabel: "Ondo program",
     sourceUrl: "https://github.com/ondoprotocol/global-markets-solana",
     method:
-      "Mint authority equals the mint_authority address derived from Ondo's Global Markets program " +
+      "Token-2022 mint whose mint, scaled-amount and pause authorities all equal the mint_authority address derived from Ondo's Global Markets program " +
       `(${ONDO_PROGRAM}).`,
     limitation:
-      "Ondo publishes its full mint list as a downloadable file at docs.ondo.finance/addresses, not as a public API, so this app checks the on-chain mint authority instead.",
+      "Ondo publishes its full mint list as a downloadable file at docs.ondo.finance/addresses, not as a public API, so this app checks on-chain authorities instead. That is weaker than a list: anyone creating a mint could assign these authorities to Ondo's address.",
     color: "#1e40af",
   },
 ];
@@ -130,7 +131,13 @@ export async function checkListed(issuer: IssuerDef | null, mint: string, info: 
     }
     // Ondo: on-chain mint authority check.
     if (!info) return { state: "unknown", label: "Check unavailable", reason: "Mint account not readable", checkedAt: now };
-    return info.mintAuthority === ondoMintAuthority()
+    const pda = ondoMintAuthority();
+    const ok =
+      info.owner === TOKEN_2022 &&
+      info.mintAuthority === pda &&
+      info.extensionAuthorities.length > 0 &&
+      info.extensionAuthorities.every((a) => a === pda);
+    return ok
       ? { state: "on", label: issuer.listLabel, checkedAt: now }
       : { state: "off", label: "Not minted by Ondo program", checkedAt: now };
   } catch (err) {

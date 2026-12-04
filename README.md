@@ -10,6 +10,16 @@ Status: live, hackathon build from 2026-12-01. Without the optional API keys the
 
 Built for the CoinGecko x Superteam "Long Tail" hackathon.
 
+## Screenshots
+
+NVDA, live page (light):
+
+![NVDA on Proof of Ticker, light](docs/screenshots/desktop.png)
+
+Dark mode and mobile:
+
+<img src="docs/screenshots/desktop-dark.png" alt="NVDA, dark" width="68%"> <img src="docs/screenshots/mobile.png" alt="NVDA, mobile" width="28%">
+
 ## Setup
 
 ```bash

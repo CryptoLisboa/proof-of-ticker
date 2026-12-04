@@ -61,10 +61,6 @@ The table caption and the footer link to CoinGecko with "Data provided by CoinGe
 - "Best" goes to the cheapest effective price at the selected size among tokens in view that pass their issuer check and are neither paused nor marked trading-halted. A token that fails, is paused or is halted gets a caution chip and never gets "Best"; an unknown check gets a softer note.
 - Reference price: `lib/stock-price.ts` is a provider interface; Finnhub `/quote` is implemented.
 
-## Screenshots
-
-TODO
-
 ---
 
 Data provided by [CoinGecko](https://www.coingecko.com)

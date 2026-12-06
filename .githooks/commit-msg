@@ -1,0 +1,4 @@
+#!/bin/sh
+# Drop AI co-author trailers (owner rule); no-op if the helper is absent.
+[ -x "$HOME/.local/bin/strip-coauthor" ] && "$HOME/.local/bin/strip-coauthor" "$1"
+exit 0
